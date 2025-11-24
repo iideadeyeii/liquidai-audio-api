@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio API - Transcriptions</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #0f1419;
+            color: #e6edf3;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        header {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 24px;
+            margin-bottom: 24px;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-bottom: 8px;
+            color: #58a6ff;
+        }
+
+        .subtitle {
+            color: #8b949e;
+            font-size: 14px;
+        }
+
+        .controls {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        button {
+            background: #238636;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        button:hover {
+            background: #2ea043;
+        }
+
+        button:disabled {
+            background: #21262d;
+            color: #484f58;
+            cursor: not-allowed;
+        }
+
+        .auto-refresh {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-left: auto;
+        }
+
+        .auto-refresh input {
+            cursor: pointer;
+        }
+
+        .status {
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .status.online {
+            background: #238636;
+            color: white;
+        }
+
+        .status.offline {
+            background: #da3633;
+            color: white;
+        }
+
+        .transcription-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .transcription-card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+            transition: border-color 0.2s;
+        }
+
+        .transcription-card:hover {
+            border-color: #58a6ff;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: start;
+            margin-bottom: 12px;
+        }
+
+        .card-meta {
+            font-size: 12px;
+            color: #8b949e;
+        }
+
+        .card-text {
+            font-size: 15px;
+            line-height: 1.5;
+            margin-bottom: 12px;
+            padding: 12px;
+            background: #0d1117;
+            border-radius: 6px;
+            border-left: 3px solid #58a6ff;
+        }
+
+        .card-footer {
+            display: flex;
+            gap: 16px;
+            font-size: 12px;
+            color: #8b949e;
+        }
+
+        .badge {
+            background: #21262d;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 48px;
+            color: #8b949e;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 48px;
+            color: #58a6ff;
+        }
+
+        .error {
+            background: #da3633;
+            color: white;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 16px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎙️ Audio API - Transcriptions</h1>
+            <p class="subtitle">Real-time speech-to-text transcription monitoring</p>
+        </header>
+
+        <div class="controls">
+            <button onclick="loadTranscriptions()">🔄 Refresh</button>
+            <span id="status" class="status offline">Offline</span>
+            <div class="auto-refresh">
+                <input type="checkbox" id="autoRefresh" onchange="toggleAutoRefresh()">
+                <label for="autoRefresh">Auto-refresh (5s)</label>
+            </div>
+        </div>
+
+        <div id="error"></div>
+        <div id="transcriptions" class="transcription-list">
+            <div class="loading">Loading transcriptions...</div>
+        </div>
+    </div>
+
+    <script>
+        let autoRefreshInterval = null;
+
+        async function loadTranscriptions() {
+            const errorDiv = document.getElementById('error');
+            const transcriptionsDiv = document.getElementById('transcriptions');
+
+            try {
+                // Check API health
+                const healthResponse = await fetch('/health');
+                const healthData = await healthResponse.json();
+                document.getElementById('status').className = 'status ' + (healthData.status === 'healthy' ? 'online' : 'offline');
+
+                // Load transcriptions
+                const response = await fetch('/transcriptions?limit=50');
+                const data = await response.json();
+
+                errorDiv.innerHTML = '';
+
+                if (data.count === 0) {
+                    transcriptionsDiv.innerHTML = `
+                        <div class="empty-state">
+                            <h3>No transcriptions yet</h3>
+                            <p>Upload an audio file to /stt to create your first transcription</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                transcriptionsDiv.innerHTML = data.transcriptions.map(t => `
+                    <div class="transcription-card">
+                        <div class="card-header">
+                            <div>
+                                <div class="card-meta">
+                                    <strong>${t.filename || t.id || 'Unknown'}</strong>
+                                    <span class="badge">${t.language || 'auto'}</span>
+                                    ${t.mode ? `<span class="badge">${t.mode}</span>` : ''}
+                                </div>
+                            </div>
+                            <div class="card-meta">
+                                ${new Date(t.timestamp).toLocaleString()}
+                            </div>
+                        </div>
+                        <div class="card-text">
+                            ${t.text || 'No transcription text'}
+                        </div>
+                        <div class="card-footer">
+                            <span>⏱️ ${t.latency_ms || 0}ms</span>
+                            <span>🔊 ${(t.size / 1024).toFixed(1)} KB</span>
+                            ${t.confidence ? `<span>✓ ${(t.confidence * 100).toFixed(0)}%</span>` : ''}
+                            <span>🤖 ${t.engine || 'openai-whisper'}</span>
+                        </div>
+                    </div>
+                `).join('');
+
+            } catch (error) {
+                console.error('Error loading transcriptions:', error);
+                errorDiv.innerHTML = `<div class="error">Failed to load transcriptions: ${error.message}</div>`;
+                document.getElementById('status').className = 'status offline';
+            }
+        }
+
+        function toggleAutoRefresh() {
+            const checkbox = document.getElementById('autoRefresh');
+            if (checkbox.checked) {
+                autoRefreshInterval = setInterval(loadTranscriptions, 5000);
+            } else {
+                if (autoRefreshInterval) {
+                    clearInterval(autoRefreshInterval);
+                    autoRefreshInterval = null;
+                }
+            }
+        }
+
+        // Load on page load
+        loadTranscriptions();
+    </script>
+</body>
+</html>

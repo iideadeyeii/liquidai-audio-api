@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Audio Client</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 { color: #333; }
+        button {
+            padding: 15px 30px;
+            font-size: 16px;
+            margin: 10px 5px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+        }
+        #startBtn { background: #4CAF50; color: white; }
+        #stopBtn { background: #f44336; color: white; }
+        #status {
+            margin: 20px 0;
+            padding: 15px;
+            background: #e0e0e0;
+            border-radius: 5px;
+        }
+        .connected { background: #c8e6c9 !important; }
+        .error { background: #ffcdd2 !important; }
+        #transcript {
+            margin-top: 20px;
+            padding: 15px;
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            min-height: 100px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .config {
+            margin-bottom: 20px;
+        }
+        .config label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .config input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WebRTC Audio Client</h1>
+        <p>Connect to the Audio Streaming API via WebRTC</p>
+
+        <div class="config">
+            <label for="serverUrl">Server URL:</label>
+            <input type="text" id="serverUrl" value="http://localhost:5011/stream/webrtc/offer">
+        </div>
+
+        <div>
+            <button id="startBtn" onclick="startConnection()">Start</button>
+            <button id="stopBtn" onclick="stopConnection()" disabled>Stop</button>
+        </div>
+
+        <div id="status">Status: Disconnected</div>
+
+        <div id="transcript">
+            <strong>Transcript:</strong><br>
+            <span id="transcriptText"></span>
+        </div>
+    </div>
+
+    <script>
+        let pc = null;
+        let localStream = null;
+
+        async function startConnection() {
+            const serverUrl = document.getElementById('serverUrl').value;
+            const status = document.getElementById('status');
+
+            try {
+                status.textContent = 'Status: Requesting microphone...';
+
+                // Get microphone access
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        sampleRate: 48000
+                    },
+                    video: false
+                });
+
+                status.textContent = 'Status: Creating connection...';
+
+                // Create peer connection
+                pc = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+
+                // Add audio track
+                localStream.getTracks().forEach(track => {
+                    pc.addTrack(track, localStream);
+                });
+
+                // Handle incoming audio
+                pc.ontrack = (event) => {
+                    console.log('Received remote track');
+                    const audio = new Audio();
+                    audio.srcObject = event.streams[0];
+                    audio.play();
+                };
+
+                // Connection state changes
+                pc.onconnectionstatechange = () => {
+                    console.log('Connection state:', pc.connectionState);
+                    if (pc.connectionState === 'connected') {
+                        status.textContent = 'Status: Connected!';
+                        status.className = 'connected';
+                    } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+                        status.textContent = 'Status: ' + pc.connectionState;
+                        status.className = 'error';
+                    }
+                };
+
+                // Create offer
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+
+                // Wait for ICE gathering
+                await new Promise(resolve => {
+                    if (pc.iceGatheringState === 'complete') {
+                        resolve();
+                    } else {
+                        pc.onicegatheringstatechange = () => {
+                            if (pc.iceGatheringState === 'complete') resolve();
+                        };
+                    }
+                });
+
+                status.textContent = 'Status: Sending offer...';
+
+                // Send offer to server
+                const response = await fetch(serverUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        sdp: pc.localDescription.sdp,
+                        type: pc.localDescription.type
+                    })
+                });
+
+                const answer = await response.json();
+
+                if (answer.status === 'failed') {
+                    throw new Error(answer.meta?.error || 'Server rejected offer');
+                }
+
+                // Set remote description
+                await pc.setRemoteDescription(answer);
+
+                status.textContent = 'Status: Connected - Speak now!';
+                status.className = 'connected';
+
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+
+            } catch (error) {
+                console.error('Connection error:', error);
+                status.textContent = 'Status: Error - ' + error.message;
+                status.className = 'error';
+                stopConnection();
+            }
+        }
+
+        function stopConnection() {
+            if (pc) {
+                pc.close();
+                pc = null;
+            }
+
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+
+            document.getElementById('status').textContent = 'Status: Disconnected';
+            document.getElementById('status').className = '';
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+        }
+    </script>
+</body>
+</html>
